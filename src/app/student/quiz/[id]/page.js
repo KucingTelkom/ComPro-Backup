@@ -28,19 +28,42 @@ export default function StudentQuizPage({ params }) {
     const fetchQuiz = async () => {
       const supabase = createClient();
       
+      // Step 1: Fetch material data
       const { data: mData } = await supabase
         .from('materials')
-        .select('*, exam_questions(order_num, questions(*))')
+        .select('*')
         .eq('id', materialId)
         .single();
         
       if (mData) {
         setMaterial(mData);
-        const sortedQuestions = (mData.exam_questions || [])
-          .sort((a, b) => a.order_num - b.order_num)
-          .map(eq => eq.questions)
-          .filter(Boolean);
-        setQuestions(sortedQuestions);
+
+        // Step 2: Fetch exam_questions by material_id (bukan nested join)
+        const { data: examQs } = await supabase
+          .from('exam_questions')
+          .select('order_num, question_id')
+          .eq('material_id', materialId)
+          .order('order_num');
+
+        if (examQs && examQs.length > 0) {
+          const qIds = examQs.map(eq => eq.question_id);
+
+          // Step 3: Fetch question details by IDs
+          const { data: qData } = await supabase
+            .from('questions')
+            .select('*')
+            .in('id', qIds);
+
+          if (qData) {
+            const qMap = {};
+            qData.forEach(q => { qMap[q.id] = q; });
+            const sortedQuestions = examQs
+              .sort((a, b) => a.order_num - b.order_num)
+              .map(eq => qMap[eq.question_id])
+              .filter(Boolean);
+            setQuestions(sortedQuestions);
+          }
+        }
       }
       setLoading(false);
     };

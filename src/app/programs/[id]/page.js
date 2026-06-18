@@ -141,7 +141,11 @@ export default async function ProgramDetailPage({ params }) {
                 </ul>
 
                 <div style={{ display: 'flex', gap: 'var(--space-4)' }}>
-                  <Link href="/register" className="btn btn-primary btn-lg" style={{ flex: 1 }}>
+                  <Link
+                    href={`/register?programId=${program.id}&jenjang=${encodeURIComponent(program.jenjang || '')}`}
+                    className="btn btn-primary btn-lg"
+                    style={{ flex: 1 }}
+                  >
                     Daftar Program Ini <ArrowRight size={18} />
                   </Link>
                 </div>

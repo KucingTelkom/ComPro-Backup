@@ -43,7 +43,8 @@ export default function StudentTryoutPage() {
         const { data: attemptData } = await supabase
           .from('tryout_attempts')
           .select('*')
-          .eq('student_id', studentData.id);
+          .eq('student_id', studentData.id)
+          .order('start_time', { ascending: false });
 
         if (attemptData) setTryoutAttempts(attemptData);
       }
@@ -53,8 +54,13 @@ export default function StudentTryoutPage() {
     fetchTryouts();
   }, [user]);
 
-  const getResult = (tryoutId) =>
-    tryoutAttempts.find(r => r.tryout_id === tryoutId);
+  const getResult = (tryoutId) => {
+    const attempts = tryoutAttempts.filter(r => r.tryout_id === tryoutId);
+    if (attempts.length === 0) return null;
+    const completed = attempts.find(r => r.status === 'completed');
+    if (completed) return completed;
+    return attempts[0];
+  };
 
   const isOpen = (t) => {
     const now = new Date();
@@ -120,9 +126,16 @@ export default function StudentTryoutPage() {
                         <div style={{ fontSize: '2rem', fontWeight: 800, color: result.score >= 80 ? '#22c55e' : result.score >= 60 ? '#eab308' : '#ef4444', lineHeight: 1 }}>
                           {Math.round(result.score || 0)}<span style={{ fontSize: '0.9rem', fontWeight: 400, color: 'var(--neutral-400)' }}>/100</span>
                         </div>
-                        <Link href={`/student/tryout/${t.id}/result`} className="btn btn-secondary btn-sm">
-                          Lihat Hasil <ChevronRight size={14} />
-                        </Link>
+                        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <Link href={`/student/tryout/${t.id}/result`} className="btn btn-secondary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                            Lihat Hasil <ChevronRight size={14} />
+                          </Link>
+                          {open && (
+                            <Link href={`/student/tryout/${t.id}?retake=true`} className="btn btn-primary btn-sm" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              Coba Lagi
+                            </Link>
+                          )}
+                        </div>
                       </>
                     ) : open ? (
                       <Link href={`/student/tryout/${t.id}`} className="btn btn-primary">

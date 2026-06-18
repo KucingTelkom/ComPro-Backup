@@ -146,9 +146,10 @@ function StudentSelector({ programId, students, selectedStudents, onChange }) {
 
 // ─── Modal: Atur Jadwal ─────────────────────────────────────────────────────
 function ScheduleModal({ material, onClose, onSave }) {
-  const [isLocked, setIsLocked] = useState(material.isLocked);
+  // Gunakan snake_case karena data dari Supabase
+  const [isLocked, setIsLocked] = useState(material.is_locked ?? false);
   const [unlockAt, setUnlockAt] = useState(
-    material.unlockAt ? material.unlockAt.slice(0, 16) : ''
+    material.unlock_at ? material.unlock_at.slice(0, 16) : ''
   );
 
   const handleSave = () => {
@@ -244,8 +245,7 @@ function ScheduleModal({ material, onClose, onSave }) {
 function EditModal({ material, onClose, onSave, programs, students }) {
   const [form, setForm] = useState({
     title: material.title,
-    programId: String(material.programId),
-    kelas: material.kelas ? String(material.kelas) : '',
+    programId: String(material.program_id || ''),  // Fix: gunakan snake_case
     type: material.type,
     selectedStudents: [...(material.assignedStudentIds || [])],
   });
@@ -523,7 +523,7 @@ export default function MaterialsPage() {
   }, []);
 
   const filtered = materialsData.filter(m => {
-    const matchProg = m.program_id === Number(selectedProgramId);
+    const matchProg = m.program_id === Number(selectedProgramId);  // Fix: snake_case
 
     const searchLower = search.toLowerCase();
     const matchTitle = m.title.toLowerCase().includes(searchLower);
@@ -846,7 +846,7 @@ export default function MaterialsPage() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
         {filtered.map(material => {
           const Icon = typeIcons[material.type] || FileText;
-          const program = programs.find(p => p.id === material.programId);
+          const program = programs.find(p => p.id === material.program_id);  // Fix: gunakan snake_case
           const recipientCount = (material.assignedStudentIds || []).length;
 
           return (

@@ -80,11 +80,20 @@ export default function StudentDashboard() {
           }))];
         }
 
-        // 3. Fetch Materials
-        const { data: matData } = await supabase
-          .from('materials')
-          .select('*')
-          .eq('program_id', studentData.program_id);
+        // 3. Fetch Materials — hanya yang diberikan ke siswa ini
+        const { data: matAccessData } = await supabase
+          .from('material_access')
+          .select('material_id')
+          .eq('student_id', studentData.id);
+
+        const matIds = matAccessData ? matAccessData.map(a => a.material_id) : [];
+
+        const { data: matData } = matIds.length > 0
+          ? await supabase
+              .from('materials')
+              .select('*')
+              .in('id', matIds)
+          : { data: [] };
           
         if (matData) {
           const now = new Date();

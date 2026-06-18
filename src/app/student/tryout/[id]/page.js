@@ -8,8 +8,10 @@ import { createClient } from '@/lib/supabase/browser-client';
 
 const STORAGE_KEY = (id) => `tryout_answers_${id}`;
 
-export default function TryoutEnginePage({ params }) {
+export default function TryoutEnginePage({ params, searchParams }) {
   const { id } = use(params);
+  const searchParamsResolved = use(searchParams);
+  const retake = searchParamsResolved?.retake === 'true';
   const router = useRouter();
   const { user } = useAuth();
 
@@ -32,6 +34,7 @@ export default function TryoutEnginePage({ params }) {
   // Store attempt start_time and duration in refs so timer can recalculate
   const attemptStartRef = useRef(null);
   const durationSecondsRef = useRef(0);
+  const isInsertingRef = useRef(false);
 
   useEffect(() => {
     if (!user) return;
@@ -87,48 +90,68 @@ export default function TryoutEnginePage({ params }) {
             }
           }
           
-          // Check for existing attempt
-          const { data: attemptData } = await supabase
-            .from('tryout_attempts')
-            .select('*')
-            .eq('student_id', studentData.id)
-            .eq('tryout_id', tData.id)
-            .single();
+          // Helper to create a new attempt, guarded against concurrent execution
+          const createNewAttempt = async (studentId, tryoutId, durationSecs) => {
+            if (isInsertingRef.current) return;
+            isInsertingRef.current = true;
             
-          const durationSecs = tData.duration_minutes * 60;
-          durationSecondsRef.current = durationSecs;
-
-          if (attemptData) {
-            if (attemptData.status === 'completed') {
-              router.replace(`/student/tryout/${id}/result`);
-              return;
-            } else {
-              setAttempt(attemptData);
-              attemptStartRef.current = new Date(attemptData.start_time).getTime();
-              const elapsed = Math.floor((Date.now() - attemptStartRef.current) / 1000);
-              setTimeLeft(Math.max(0, durationSecs - elapsed));
-            }
-          } else {
-            // Create new attempt
             const { data: newAttempt } = await supabase
               .from('tryout_attempts')
               .insert({
-                student_id: studentData.id,
-                tryout_id: tData.id,
+                student_id: studentId,
+                tryout_id: tryoutId,
                 status: 'ongoing'
               })
               .select()
               .single();
-            setAttempt(newAttempt);
-            attemptStartRef.current = newAttempt ? new Date(newAttempt.start_time).getTime() : Date.now();
-            setTimeLeft(durationSecs);
+            
+            if (newAttempt) {
+              setAttempt(newAttempt);
+              attemptStartRef.current = new Date(newAttempt.start_time).getTime();
+              setTimeLeft(durationSecs);
+            }
+            isInsertingRef.current = false;
+          };
+
+          // Check for existing attempts (order by start_time desc to get the most recent)
+          const { data: attempts } = await supabase
+            .from('tryout_attempts')
+            .select('*')
+            .eq('student_id', studentData.id)
+            .eq('tryout_id', tData.id)
+            .order('start_time', { ascending: false });
+            
+          const durationSecs = tData.duration_minutes * 60;
+          durationSecondsRef.current = durationSecs;
+
+          if (attempts && attempts.length > 0) {
+            const mostRecent = attempts[0];
+            // If the most recent is completed, and we are not requesting a retake, redirect to result
+            if (mostRecent.status === 'completed' && !retake) {
+              router.replace(`/student/tryout/${id}/result`);
+              return;
+            }
+            
+            if (mostRecent.status === 'ongoing') {
+              // Resume the ongoing attempt
+              setAttempt(mostRecent);
+              attemptStartRef.current = new Date(mostRecent.start_time).getTime();
+              const elapsed = Math.floor((Date.now() - attemptStartRef.current) / 1000);
+              setTimeLeft(Math.max(0, durationSecs - elapsed));
+            } else {
+              // The most recent was completed, but retake is true: create a new attempt
+              await createNewAttempt(studentData.id, tData.id, durationSecs);
+            }
+          } else {
+            // No attempts exist at all: create a new attempt
+            await createNewAttempt(studentData.id, tData.id, durationSecs);
           }
         }
       }
       setLoading(false);
     };
     fetchData();
-  }, [user, id, router]);
+  }, [user, id, router, retake]);
 
   // Auto-save answers
   useEffect(() => {
@@ -142,11 +165,14 @@ export default function TryoutEnginePage({ params }) {
 
   // Timer — uses real clock so switching tabs doesn't break it
   useEffect(() => {
-    if (submitted || !tryout || !attemptStartRef.current) return;
+    if (submitted || !tryout || !attempt) return;
+
+    const attemptStart = new Date(attempt.start_time).getTime();
+    const durationSecs = tryout.duration_minutes * 60;
 
     const calcRemaining = () => {
-      const elapsed = Math.floor((Date.now() - attemptStartRef.current) / 1000);
-      return Math.max(0, durationSecondsRef.current - elapsed);
+      const elapsed = Math.floor((Date.now() - attemptStart) / 1000);
+      return Math.max(0, durationSecs - elapsed);
     };
 
     const tick = () => {
@@ -172,7 +198,7 @@ export default function TryoutEnginePage({ params }) {
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [submitted, tryout]);
+  }, [submitted, tryout, attempt]);
 
   // Warn before leaving
   useEffect(() => {
@@ -206,8 +232,8 @@ export default function TryoutEnginePage({ params }) {
       };
     });
     
-    // Calculate score (exclude esai from auto score if we want, but for now just standard calc)
-    const score = Math.round((correct / questions.length) * 100);
+    // Calculate score (safeguard against division by zero if questions.length is 0)
+    const score = questions.length > 0 ? Math.round((correct / questions.length) * 100) : 0;
     
     // Insert answers
     if (dbAnswers.length > 0) {
@@ -292,7 +318,7 @@ export default function TryoutEnginePage({ params }) {
               {currentQ.imageUrl && <img src={currentQ.imageUrl} alt="" style={{ maxWidth: '100%', borderRadius: 'var(--radius-md)', marginBottom: 'var(--space-4)', border: '1px solid var(--cream-200)' }} />}
               {currentQ.audioUrl && <audio controls src={currentQ.audioUrl} style={{ width: '100%', marginBottom: 'var(--space-4)' }} />}
               <p style={{ fontWeight: 600, fontSize: 'var(--text-base)', lineHeight: 1.7, marginBottom: 'var(--space-5)', color: 'var(--neutral-800)' }}>
-                {currentQ.text}
+                {currentQ.question_text || currentQ.text}
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
                 {(!currentQ.tipe_soal || currentQ.tipe_soal === 'pilgan') ? (

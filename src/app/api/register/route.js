@@ -10,6 +10,12 @@ export async function POST(req) {
     const programId = formData.get('programId');
     const file = formData.get('file');
 
+    const jenjang = formData.get('jenjang');
+    const kelasStr = formData.get('kelas');
+    const pretestScoreStr = formData.get('pretestScore');
+    const pretestStatus = formData.get('pretestStatus') || 'belum';
+    const pretestDetailStr = formData.get('pretestDetail');
+
     if (!fullName || !email || !phone || !programId || !file) {
       return Response.json({ error: 'Lengkapi semua data' }, { status: 400 });
     }
@@ -34,6 +40,15 @@ export async function POST(req) {
 
     const fileUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/payment/${fileName}`;
 
+    let pretestDetail = null;
+    try {
+      if (pretestDetailStr) {
+        pretestDetail = JSON.parse(pretestDetailStr);
+      }
+    } catch (e) {
+      console.error('Error parsing pretestDetail:', e);
+    }
+
     // insert ke database
     const { error } = await supabase.from('registrations').insert({
       full_name: fullName,
@@ -43,6 +58,11 @@ export async function POST(req) {
       requested_sessions: formData.get('requestedSessions') ? parseInt(formData.get('requestedSessions')) : null,
       payment_proof_url: fileUrl,
       status: 'pending',
+      jenjang: jenjang || null,
+      kelas: kelasStr ? parseInt(kelasStr) : null,
+      pretest_score: pretestScoreStr !== '' && pretestScoreStr !== null ? parseInt(pretestScoreStr) : null,
+      pretest_status: pretestStatus,
+      pretest_detail: pretestDetail,
     });
 
     if (error) {

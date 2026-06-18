@@ -41,11 +41,21 @@ export default function StudentMaterialsPage() {
       if (studentData) {
         setStudent(studentData);
 
-        const { data: matData } = await supabase
-          .from('materials')
-          .select('*')
-          .eq('program_id', studentData.program_id)
-          .order('id', { ascending: true });
+        // Fetch hanya materi yang diberikan ke siswa ini via material_access
+        const { data: accessData } = await supabase
+          .from('material_access')
+          .select('material_id')
+          .eq('student_id', studentData.id);
+
+        const materialIds = accessData ? accessData.map(a => a.material_id) : [];
+
+        const { data: matData } = materialIds.length > 0
+          ? await supabase
+              .from('materials')
+              .select('*')
+              .in('id', materialIds)
+              .order('id', { ascending: true })
+          : { data: [] };
           
         if (matData) {
           const now = new Date();

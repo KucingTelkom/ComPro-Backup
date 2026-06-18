@@ -32,6 +32,7 @@ export async function POST(req) {
 
     // Generate random password
     const generatedPassword = generatePassword();
+    let userId;
 
     // Buat akun di auth.users menggunakan admin API
     const { data: authData, error: authError } = await supabase.auth.admin.createUser({
@@ -42,13 +43,48 @@ export async function POST(req) {
     });
 
     if (authError) {
-      return Response.json({ error: authError.message }, { status: 500 });
+      // Jika email sudah terdaftar, reuse akun auth yang ada
+      if (authError.status === 422 || authError.message.includes('already been registered') || authError.code === 'email_exists') {
+        // Cari userId dari public.users
+        const { data: existingUser } = await supabase
+          .from('users')
+          .select('id')
+          .eq('email', reg.email)
+          .maybeSingle();
+
+        userId = existingUser?.id;
+
+        // Jika tidak ada di public.users, cari di auth listUsers
+        if (!userId) {
+          const { data: listData, error: listError } = await supabase.auth.admin.listUsers();
+          if (!listError && listData?.users) {
+            const authUser = listData.users.find(u => u.email === reg.email);
+            userId = authUser?.id;
+          }
+        }
+
+        if (!userId) {
+          return Response.json({ error: 'Email sudah terdaftar, namun user ID tidak ditemukan' }, { status: 500 });
+        }
+
+        // Update password & metadata di auth
+        const { error: updateAuthError } = await supabase.auth.admin.updateUserById(userId, {
+          password: generatedPassword,
+          user_metadata: { name: reg.full_name }
+        });
+
+        if (updateAuthError) {
+          return Response.json({ error: `Gagal memperbarui password user: ${updateAuthError.message}` }, { status: 500 });
+        }
+      } else {
+        return Response.json({ error: authError.message }, { status: 500 });
+      }
+    } else {
+      userId = authData.user.id;
     }
 
-    const userId = authData.user.id;
-
-    // Masukkan ke public.users
-    await supabase.from('users').insert({
+    // Upsert ke public.users
+    const { error: userUpsertError } = await supabase.from('users').upsert({
       id: userId,
       name: reg.full_name,
       email: reg.email,
@@ -56,13 +92,43 @@ export async function POST(req) {
       role: 'student'
     });
 
-    // Masukkan ke public.students dengan sisa sesi sesuai program atau request custom
+    if (userUpsertError) {
+      return Response.json({ error: `Gagal menyimpan data user: ${userUpsertError.message}` }, { status: 500 });
+    }
+
+    // Masukkan/Upsert ke public.students
     const totalSessions = reg.requested_sessions || reg.programs?.total_sessions || 0;
-    await supabase.from('students').insert({
-      user_id: userId,
-      program_id: reg.program_id,
-      remaining_sessions: totalSessions
-    });
+    
+    // Cek apakah data student dengan user_id ini sudah ada
+    const { data: existingStudent } = await supabase
+      .from('students')
+      .select('id')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (existingStudent) {
+      const { error: studentUpdateError } = await supabase
+        .from('students')
+        .update({
+          program_id: reg.program_id,
+          remaining_sessions: totalSessions
+        })
+        .eq('user_id', userId);
+      if (studentUpdateError) {
+        return Response.json({ error: `Gagal memperbarui data siswa: ${studentUpdateError.message}` }, { status: 500 });
+      }
+    } else {
+      const { error: studentInsertError } = await supabase
+        .from('students')
+        .insert({
+          user_id: userId,
+          program_id: reg.program_id,
+          remaining_sessions: totalSessions
+        });
+      if (studentInsertError) {
+        return Response.json({ error: `Gagal menyimpan data siswa baru: ${studentInsertError.message}` }, { status: 500 });
+      }
+    }
 
     // Update status registrations
     await supabase

@@ -13,6 +13,7 @@ export default function TryoutResultPage({ params }) {
   const { user } = useAuth();
 
   const [tryout, setTryout] = useState(null);
+  const [questions, setQuestions] = useState([]);
   const [result, setResult] = useState(null);
   const [answersMap, setAnswersMap] = useState({});
   const [loading, setLoading] = useState(true);
@@ -29,26 +30,57 @@ export default function TryoutResultPage({ params }) {
         .single();
 
       if (studentData) {
+        // Step 1: Fetch tryout data (tanpa nested join)
         const { data: tData } = await supabase
           .from('tryouts')
-          .select('*, exam_questions(order_num, questions(*))')
+          .select('*')
           .eq('id', id)
           .single();
 
         if (tData) {
           setTryout(tData);
 
-          const { data: attemptData } = await supabase
+          // Step 2: Fetch exam_questions by tryout_id
+          const { data: examQs } = await supabase
+            .from('exam_questions')
+            .select('order_num, question_id')
+            .eq('tryout_id', Number(id))
+            .order('order_num');
+
+          // Step 3: Fetch question details
+          if (examQs && examQs.length > 0) {
+            const qIds = examQs.map(eq => eq.question_id);
+            const { data: qData } = await supabase
+              .from('questions')
+              .select('*')
+              .in('id', qIds);
+
+            if (qData) {
+              const qMap = {};
+              qData.forEach(q => { qMap[q.id] = q; });
+              const sortedQs = examQs
+                .sort((a, b) => a.order_num - b.order_num)
+                .map(eq => qMap[eq.question_id])
+                .filter(Boolean);
+              setQuestions(sortedQs);
+            }
+          }
+
+          // Step 4: Fetch attempts sorted by most recent completed
+          const { data: attempts } = await supabase
             .from('tryout_attempts')
             .select('*')
             .eq('student_id', studentData.id)
             .eq('tryout_id', tData.id)
             .eq('status', 'completed')
-            .single();
+            .order('start_time', { ascending: false });
+
+          const attemptData = attempts && attempts.length > 0 ? attempts[0] : null;
 
           if (attemptData) {
             setResult(attemptData);
 
+            // Step 5: Fetch student answers
             const { data: answersData } = await supabase
               .from('student_answers')
               .select('*')
@@ -70,12 +102,8 @@ export default function TryoutResultPage({ params }) {
     fetchResult();
   }, [user, id]);
 
+
   if (loading) return <div style={{ padding: 'var(--space-10)', textAlign: 'center' }}>Memuat hasil...</div>;
-
-  const questions = tryout?.exam_questions
-    ? [...tryout.exam_questions].sort((a, b) => a.order_num - b.order_num).map(eq => eq.questions).filter(Boolean)
-    : [];
-
 
 
   if (!tryout || !result) {
@@ -88,9 +116,21 @@ export default function TryoutResultPage({ params }) {
     );
   }
 
-  const timeTaken = result.start_time && result.end_time
-    ? Math.round((new Date(result.end_time) - new Date(result.start_time)) / 60000)
+  const timeTakenSeconds = result.start_time && result.end_time
+    ? Math.max(0, Math.floor((new Date(result.end_time) - new Date(result.start_time)) / 1000))
     : null;
+
+  const formatDuration = (totalSeconds) => {
+    if (totalSeconds === null || totalSeconds === undefined) return null;
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (minutes > 0) {
+      return `${minutes}m ${seconds}s`;
+    }
+    return `${seconds}s`;
+  };
+
+  const formattedTimeTaken = timeTakenSeconds !== null ? formatDuration(timeTakenSeconds) : null;
   
   const correctCount = Object.values(answersMap).filter(a => a.is_correct).length;
   const wrongCount = Object.values(answersMap).filter(a => !a.is_correct && a.student_answer).length;
@@ -132,10 +172,10 @@ export default function TryoutResultPage({ params }) {
             <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--neutral-600)' }}>{questions.length}</div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--neutral-500)' }}>Total Soal</div>
           </div>
-          {timeTaken && (
+          {formattedTimeTaken && (
             <div style={{ textAlign: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, justifyContent: 'center', fontSize: '1.5rem', fontWeight: 700, color: 'var(--primary)' }}>
-                <Clock size={20} /> {timeTaken}m
+                <Clock size={20} /> {formattedTimeTaken}
               </div>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--neutral-500)' }}>Waktu</div>
             </div>
@@ -186,8 +226,11 @@ export default function TryoutResultPage({ params }) {
         })}
       </div>
 
-      <div style={{ textAlign: 'center', marginTop: 'var(--space-8)' }}>
-        <Link href="/student/tryout" className="btn btn-primary">
+      <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-4)', marginTop: 'var(--space-8)', flexWrap: 'wrap' }}>
+        <Link href={`/student/tryout/${id}?retake=true`} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          🔄 Ulangi Tryout (Coba Lagi)
+        </Link>
+        <Link href="/student/tryout" className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <ArrowLeft size={16} /> Kembali ke Daftar Tryout
         </Link>
       </div>

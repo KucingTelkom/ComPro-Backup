@@ -39,8 +39,8 @@ export default function RegistrationsPage() {
   // Sort by pretest score
   if (sortByPretest) {
     filtered = [...filtered].sort((a, b) => {
-      const scoreA = a.pretestScore ?? -1;
-      const scoreB = b.pretestScore ?? -1;
+      const scoreA = a.pretest_score ?? -1;
+      const scoreB = b.pretest_score ?? -1;
       return sortByPretest === 'asc' ? scoreA - scoreB : scoreB - scoreA;
     });
   }
@@ -119,7 +119,7 @@ export default function RegistrationsPage() {
                 <td colSpan={7} style={{ textAlign: 'center', padding: 'var(--space-8)' }}>Memuat data...</td>
               </tr>
             ) : filtered.map((reg) => {
-              const pretestStyle = getPretestColor(reg.pretestScore);
+              const pretestStyle = getPretestColor(reg.pretest_score);
               return (
                 <tr key={reg.id}>
                   <td>
@@ -142,14 +142,14 @@ export default function RegistrationsPage() {
                     {formatDate(reg.created_at)}
                   </td>
                   <td>
-                    {reg.pretestStatus === 'selesai' && pretestStyle ? (
+                    {reg.pretest_status === 'selesai' && pretestStyle ? (
                       <span style={{
                         display: 'inline-flex', alignItems: 'center', gap: 4,
                         padding: '4px 10px', borderRadius: 'var(--radius-full)',
                         background: pretestStyle.bg, border: `1px solid ${pretestStyle.border}`,
                         color: pretestStyle.text, fontWeight: 700, fontSize: 'var(--text-sm)',
                       }}>
-                        {pretestStyle.icon} {reg.pretestScore}
+                        {pretestStyle.icon} {reg.pretest_score}
                       </span>
                     ) : (
                       <span style={{

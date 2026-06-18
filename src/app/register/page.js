@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, Suspense, useRef } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
@@ -11,8 +12,11 @@ import {
   CreditCard, QrCode, Building, Package, Layers, Brain, Clock,
   AlertCircle, Award, Sparkles
 } from 'lucide-react';
+import { createClient } from '@/lib/supabase/browser-client';
 
-export default function RegisterPage() {
+// Inner component (uses useSearchParams, harus di dalam Suspense)
+function RegisterForm() {
+  const searchParams = useSearchParams();
   const [step, setStep] = useState(1);
   const [formData, setFormData] = useState({
     fullName: '', email: '', phone: '', jenjang: '', kelas: '',
@@ -21,6 +25,27 @@ export default function RegisterPage() {
     requestedSessions: 1,
     paymentFile: null, paymentFileName: '',
   });
+
+  console.log("[RegisterForm] Render state - jenjang:", formData.jenjang, "kelas:", formData.kelas);
+
+  const hasPrefilled = useRef(false);
+
+  // Pre-fill dari URL query params (saat daftar dari halaman program) - Hanya jalan sekali
+  useEffect(() => {
+    if (hasPrefilled.current) return;
+    const urlProgramId = searchParams.get('programId');
+    const urlJenjang = searchParams.get('jenjang');
+    if (urlProgramId || urlJenjang) {
+      const prog = programs.find(p => String(p.id) === String(urlProgramId));
+      setFormData(prev => ({
+        ...prev,
+        programId: urlProgramId || prev.programId,
+        jenjang: urlJenjang || prog?.jenjang || prev.jenjang,
+        kelas: prog?.kelasTersedia?.[0] ? String(prog.kelasTersedia[0]) : prev.kelas,
+      }));
+      hasPrefilled.current = true;
+    }
+  }, [searchParams]);
 
   const kelasOptions = formData.jenjang ? getKelasForJenjang(formData.jenjang) : [];
   const filteredPrograms = programs.filter(p => {
@@ -36,19 +61,72 @@ export default function RegisterPage() {
   const [pretestSubmitted, setPretestSubmitted] = useState(false);
   const [pretestScore, setPretestScore] = useState(null);
   const [pretestDetail, setPretestDetail] = useState(null);
+  const [loadingQuestions, setLoadingQuestions] = useState(false);
 
   const selectedProgram = programs.find(p => String(p.id) === formData.programId);
 
-  // Generate pretest questions when moving to step 3
+  // Fetch pretest questions from Supabase questions table when moving to step 3
   useEffect(() => {
-    if (step === 3 && formData.programId && pretestQuestions.length === 0) {
-      const questions = getRandomQuestions(Number(formData.programId), 20);
-      setPretestQuestions(questions);
-      setPretestAnswers({});
-      setPretestSubmitted(false);
-      setPretestScore(null);
-    }
-  }, [step, formData.programId, pretestQuestions.length]);
+    const fetchPretest = async () => {
+      if (step === 3 && formData.programId && pretestQuestions.length === 0) {
+        setLoadingQuestions(true);
+        try {
+          const supabase = createClient();
+          const prog = programs.find(p => String(p.id) === String(formData.programId));
+          const targetJenjang = prog?.jenjang || formData.jenjang || 'SD';
+
+          let query = supabase
+            .from('questions')
+            .select('*')
+            .eq('jenjang', targetJenjang);
+
+          if (formData.kelas) {
+            query = query.eq('kelas', Number(formData.kelas));
+          }
+
+          const { data, error } = await query;
+          if (error) throw error;
+
+          if (data && data.length > 0) {
+            // Shuffle and get max 20 questions
+            const shuffled = [...data].sort(() => Math.random() - 0.5);
+            const selected = shuffled.slice(0, Math.min(20, shuffled.length));
+
+            const optionLabels = ['A', 'B', 'C', 'D', 'E'];
+            const mapped = selected.map(q => {
+              const options = [q.option_a, q.option_b, q.option_c, q.option_d, q.option_e].filter(Boolean);
+              const correctIndex = optionLabels.indexOf(q.correct_answer);
+              return {
+                id: q.id,
+                jenjang: q.jenjang,
+                kelas: q.kelas,
+                mataPelajaran: q.mata_pelajaran,
+                text: q.question_text,
+                options,
+                correctIndex: correctIndex !== -1 ? correctIndex : 0
+              };
+            });
+            setPretestQuestions(mapped);
+          } else {
+            console.log('No questions in Supabase for jenjang:', targetJenjang, 'falling back to local mock');
+            const questions = getRandomQuestions(Number(formData.programId), 20);
+            setPretestQuestions(questions);
+          }
+        } catch (err) {
+          console.error('Error fetching questions from Supabase:', err);
+          const questions = getRandomQuestions(Number(formData.programId), 20);
+          setPretestQuestions(questions);
+        } finally {
+          setLoadingQuestions(false);
+          setPretestAnswers({});
+          setPretestSubmitted(false);
+          setPretestScore(null);
+        }
+      }
+    };
+
+    fetchPretest();
+  }, [step, formData.programId, pretestQuestions.length, formData.jenjang, formData.kelas]);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -122,7 +200,17 @@ export default function RegisterPage() {
       form.append('programId', formData.programId);
       form.append('requestedSessions', formData.requestedSessions);
       form.append('file', formData.paymentFile);
-      // We can also send jenjang, kelas, pretest score, package type, etc.
+      
+      // Kirim data tambahan pretest, jenjang, kelas
+      form.append('jenjang', formData.jenjang);
+      form.append('kelas', formData.kelas);
+      form.append('pretestScore', pretestScore !== null ? String(pretestScore) : '');
+      form.append('pretestStatus', pretestSubmitted ? 'selesai' : 'belum');
+      form.append('pretestDetail', pretestScore !== null ? JSON.stringify({
+        jumlahBenar: pretestQuestions.filter(q => pretestAnswers[q.id] === q.correctIndex).length,
+        jumlahSoal: pretestQuestions.length,
+        waktuSelesai: new Date().toISOString()
+      }) : '');
 
       const res = await fetch('/api/register', {
         method: 'POST',
@@ -274,7 +362,10 @@ export default function RegisterPage() {
                             <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
                               {['SD', 'SMP', 'SMA'].map(j => (
                                 <button key={j} type="button"
-                                  onClick={() => setFormData({ ...formData, jenjang: j, kelas: '', programId: '', packageType: '' })}
+                                  onClick={() => {
+                                    console.log("[RegisterForm] Klik jenjang:", j);
+                                    setFormData(prev => ({ ...prev, jenjang: j, kelas: '', programId: '', packageType: '' }));
+                                  }}
                                   style={{
                                     flex: 1, padding: 'var(--space-3)', borderRadius: 'var(--radius-md)',
                                     border: `2px solid ${formData.jenjang === j ? 'var(--primary)' : 'var(--cream-200)'}`,
@@ -292,7 +383,10 @@ export default function RegisterPage() {
                               <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
                                 {kelasOptions.map(k => (
                                   <button key={k} type="button"
-                                    onClick={() => setFormData({ ...formData, kelas: String(k), programId: '', packageType: '' })}
+                                    onClick={() => {
+                                      console.log("[RegisterForm] Klik kelas:", k);
+                                      setFormData(prev => ({ ...prev, kelas: String(k), programId: '', packageType: '' }));
+                                    }}
                                     style={{
                                       flex: 1, padding: 'var(--space-3)', borderRadius: 'var(--radius-md)',
                                       border: `2px solid ${formData.kelas === String(k) ? 'var(--primary)' : 'var(--cream-200)'}`,
@@ -547,97 +641,103 @@ export default function RegisterPage() {
                       )}
 
                       {/* Questions */}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
-                        {pretestQuestions.map((q, idx) => {
-                          const userAnswer = pretestAnswers[q.id];
-                          const isAnswered = userAnswer !== undefined;
-                          const optionLabels = ['A', 'B', 'C', 'D'];
+                      {loadingQuestions ? (
+                        <div style={{ textAlign: 'center', padding: 'var(--space-8)', color: 'var(--neutral-500)', fontWeight: 600 }}>
+                          ⌛ Memuat soal pre-test dari bank soal...
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
+                          {pretestQuestions.map((q, idx) => {
+                            const userAnswer = pretestAnswers[q.id];
+                            const isAnswered = userAnswer !== undefined;
+                            const optionLabels = ['A', 'B', 'C', 'D'];
 
-                          return (
-                            <div key={q.id} style={{
-                              padding: 'var(--space-4)',
-                              border: '1px solid var(--cream-200)',
-                              borderRadius: 'var(--radius-lg)',
-                              background: pretestSubmitted
-                                ? (userAnswer === q.correctIndex ? 'rgba(34,197,94,0.03)' : 'rgba(239,68,68,0.03)')
-                                : 'white',
-                            }}>
-                              <div style={{
-                                display: 'flex', alignItems: 'flex-start', gap: 'var(--space-3)',
-                                marginBottom: 'var(--space-3)',
+                            return (
+                              <div key={q.id} style={{
+                                padding: 'var(--space-4)',
+                                border: '1px solid var(--cream-200)',
+                                borderRadius: 'var(--radius-lg)',
+                                background: pretestSubmitted
+                                  ? (userAnswer === q.correctIndex ? 'rgba(34,197,94,0.03)' : 'rgba(239,68,68,0.03)')
+                                  : 'white',
                               }}>
-                                <span style={{
-                                  width: 28, height: 28, borderRadius: 'var(--radius-md)', flexShrink: 0,
-                                  background: isAnswered ? 'var(--primary)' : 'var(--cream-100)',
-                                  color: isAnswered ? 'white' : 'var(--neutral-500)',
-                                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                  fontWeight: 700, fontSize: 'var(--text-xs)',
+                                <div style={{
+                                  display: 'flex', alignItems: 'flex-start', gap: 'var(--space-3)',
+                                  marginBottom: 'var(--space-3)',
                                 }}>
-                                  {idx + 1}
-                                </span>
-                                <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--neutral-800)', lineHeight: 1.6 }}>
-                                  {q.text}
-                                </span>
-                              </div>
+                                  <span style={{
+                                    width: 28, height: 28, borderRadius: 'var(--radius-md)', flexShrink: 0,
+                                    background: isAnswered ? 'var(--primary)' : 'var(--cream-100)',
+                                    color: isAnswered ? 'white' : 'var(--neutral-500)',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    fontWeight: 700, fontSize: 'var(--text-xs)',
+                                  }}>
+                                    {idx + 1}
+                                  </span>
+                                  <span style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--neutral-800)', lineHeight: 1.6 }}>
+                                    {q.text}
+                                  </span>
+                                </div>
 
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)', paddingLeft: 'calc(28px + var(--space-3))' }}>
-                                {q.options.map((opt, i) => {
-                                  const isSelected = userAnswer === i;
-                                  const isCorrect = q.correctIndex === i;
-                                  let borderColor = 'var(--cream-200)';
-                                  let bg = 'white';
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-2)', paddingLeft: 'calc(28px + var(--space-3))' }}>
+                                  {q.options.map((opt, i) => {
+                                    const isSelected = userAnswer === i;
+                                    const isCorrect = q.correctIndex === i;
+                                    let borderColor = 'var(--cream-200)';
+                                    let bg = 'white';
 
-                                  if (pretestSubmitted) {
-                                    if (isCorrect) {
-                                      borderColor = '#22c55e';
-                                      bg = 'rgba(34,197,94,0.06)';
-                                    } else if (isSelected && !isCorrect) {
-                                      borderColor = '#ef4444';
-                                      bg = 'rgba(239,68,68,0.06)';
+                                    if (pretestSubmitted) {
+                                      if (isCorrect) {
+                                        borderColor = '#22c55e';
+                                        bg = 'rgba(34,197,94,0.06)';
+                                      } else if (isSelected && !isCorrect) {
+                                        borderColor = '#ef4444';
+                                        bg = 'rgba(239,68,68,0.06)';
+                                      }
+                                    } else if (isSelected) {
+                                      borderColor = 'var(--primary)';
+                                      bg = 'rgba(139,115,85,0.06)';
                                     }
-                                  } else if (isSelected) {
-                                    borderColor = 'var(--primary)';
-                                    bg = 'rgba(139,115,85,0.06)';
-                                  }
 
-                                  return (
-                                    <button
-                                      key={i}
-                                      type="button"
-                                      onClick={() => handlePretestAnswer(q.id, i)}
-                                      disabled={pretestSubmitted}
-                                      style={{
-                                        display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-                                        padding: 'var(--space-2) var(--space-3)',
-                                        border: `2px solid ${borderColor}`,
-                                        borderRadius: 'var(--radius-md)',
-                                        background: bg,
-                                        cursor: pretestSubmitted ? 'default' : 'pointer',
-                                        textAlign: 'left',
-                                        transition: 'all 0.15s ease',
-                                        fontSize: 'var(--text-sm)',
-                                        color: 'var(--neutral-700)',
-                                      }}
-                                    >
-                                      <span style={{
-                                        width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
-                                        border: `2px solid ${isSelected && !pretestSubmitted ? 'var(--primary)' : pretestSubmitted && isCorrect ? '#22c55e' : 'var(--neutral-300)'}`,
-                                        background: isSelected && !pretestSubmitted ? 'var(--primary)' : pretestSubmitted && isCorrect ? '#22c55e' : pretestSubmitted && isSelected ? '#ef4444' : 'white',
-                                        color: (isSelected || (pretestSubmitted && isCorrect)) ? 'white' : 'var(--neutral-500)',
-                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                        fontWeight: 700, fontSize: '10px',
-                                      }}>
-                                        {optionLabels[i]}
-                                      </span>
-                                      <span>{opt}</span>
-                                    </button>
-                                  );
-                                })}
+                                    return (
+                                      <button
+                                        key={i}
+                                        type="button"
+                                        onClick={() => handlePretestAnswer(q.id, i)}
+                                        disabled={pretestSubmitted}
+                                        style={{
+                                          display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+                                          padding: 'var(--space-2) var(--space-3)',
+                                          border: `2px solid ${borderColor}`,
+                                          borderRadius: 'var(--radius-md)',
+                                          background: bg,
+                                          cursor: pretestSubmitted ? 'default' : 'pointer',
+                                          textAlign: 'left',
+                                          transition: 'all 0.15s ease',
+                                          fontSize: 'var(--text-sm)',
+                                          color: 'var(--neutral-700)',
+                                        }}
+                                      >
+                                        <span style={{
+                                          width: 22, height: 22, borderRadius: '50%', flexShrink: 0,
+                                          border: `2px solid ${isSelected && !pretestSubmitted ? 'var(--primary)' : pretestSubmitted && isCorrect ? '#22c55e' : 'var(--neutral-300)'}`,
+                                          background: isSelected && !pretestSubmitted ? 'var(--primary)' : pretestSubmitted && isCorrect ? '#22c55e' : pretestSubmitted && isSelected ? '#ef4444' : 'white',
+                                          color: (isSelected || (pretestSubmitted && isCorrect)) ? 'white' : 'var(--neutral-500)',
+                                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                          fontWeight: 700, fontSize: '10px',
+                                        }}>
+                                          {optionLabels[i]}
+                                        </span>
+                                        <span>{opt}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {/* Submit Pretest Button */}
                       {!pretestSubmitted && pretestQuestions.length > 0 && (
@@ -852,5 +952,18 @@ export default function RegisterPage() {
       <Footer />
       <ChatbotWidget />
     </>
+  );
+}
+
+// Wrapper dengan Suspense (wajib untuk useSearchParams di Next.js App Router)
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        Memuat formulir pendaftaran...
+      </div>
+    }>
+      <RegisterForm />
+    </Suspense>
   );
 }

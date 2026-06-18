@@ -3,7 +3,7 @@
 import { useState, useEffect, use } from 'react';
 import { useRouter } from 'next/navigation';
 import { formatDate, formatDateTime } from '@/lib/data';
-import { ArrowLeft, CheckCircle, XCircle, Download, User, Mail, Phone, Calendar, CreditCard } from 'lucide-react';
+import { ArrowLeft, CheckCircle, XCircle, Download, User, Mail, Phone, Calendar, CreditCard, Brain } from 'lucide-react';
 import { createClient } from '@/lib/supabase/browser-client';
 
 export default function RegistrationDetailPage({ params }) {
@@ -151,6 +151,56 @@ export default function RegistrationDetailPage({ params }) {
                 ? new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(registration.requested_sessions * registration.programs.single_pack_price)
                 : registration.programs ? new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(registration.programs.price || 0) : '-'}
             </div>
+          </div>
+
+          {/* Pre-Test Results Section */}
+          <div style={{ marginTop: 'var(--space-6)', paddingTop: 'var(--space-6)', borderTop: '1px solid var(--cream-100)' }}>
+            <h3 style={{ fontFamily: 'var(--font-sans)', marginBottom: 'var(--space-4)', fontSize: 'var(--text-base)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Brain size={18} style={{ color: 'var(--primary)' }} /> Hasil Pre-Test
+            </h3>
+            {registration.pretest_status === 'selesai' ? (
+              <div style={{
+                background: 'rgba(139,115,85,0.04)',
+                border: '1px solid var(--cream-200)',
+                borderRadius: 'var(--radius-lg)',
+                padding: 'var(--space-4)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 'var(--space-2)'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--neutral-500)' }}>Skor Pre-Test:</span>
+                  <strong style={{
+                    fontSize: 'var(--text-md)',
+                    color: registration.pretest_score >= 80 ? '#16a34a' : registration.pretest_score >= 60 ? '#ca8a04' : '#dc2626'
+                  }}>
+                    {registration.pretest_score} / 100
+                  </strong>
+                </div>
+                {registration.pretest_detail && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--neutral-500)' }}>Benar:</span>
+                      <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+                        {registration.pretest_detail.jumlahBenar} dari {registration.pretest_detail.jumlahSoal} Soal
+                      </span>
+                    </div>
+                    {registration.pretest_detail.waktuSelesai && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--neutral-500)' }}>Waktu Selesai:</span>
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--neutral-500)' }}>
+                          {new Date(registration.pretest_detail.waktuSelesai).toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <div style={{ padding: 'var(--space-3)', background: 'var(--cream-50)', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)', color: 'var(--neutral-400)', textAlign: 'center' }}>
+                Belum mengerjakan Pre-Test
+              </div>
+            )}
           </div>
         </div>
 
